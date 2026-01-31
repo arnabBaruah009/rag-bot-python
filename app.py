@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import Body, FastAPI, HTTPException
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
@@ -22,17 +22,33 @@ class AnswerResponse(BaseModel):
     answer: str
 
 
+class IngestRequest(BaseModel):
+    url: str = "https://arnabbaruah009.github.io/arnabBaruah009/"
+
+
+class IngestResponse(BaseModel):
+    pages: int
+    chunks: int
+    status: str
+
+
 @app.on_event("startup")
 def startup_event():
+    print("RAG API ready 🚀 (call POST /ingest to crawl and embed)")
+
+
+@app.post("/ingest", response_model=IngestResponse)
+def ingest(payload: IngestRequest = IngestRequest()):
     """
-    Runs once when the server starts
+    Crawl the given URL, chunk documents, embed, and build the RAG chain.
+    Call this before using /ask.
     """
     global rag_chain
 
-    website_url = "https://arnabbaruah009.github.io/arnabBaruah009/"
+    url = payload.url if payload else IngestRequest().url
 
     print("Crawling website...")
-    documents = crawl_website(website_url)
+    documents = crawl_website(url)
     print(f"Crawled {len(documents)} pages")
 
     print("Splitting documents...")
@@ -45,13 +61,20 @@ def startup_event():
     print("Building RAG chain...")
     rag_chain = build_rag_chain(vectorstore)
 
-    print("RAG API ready 🚀")
+    return {
+        "pages": len(documents),
+        "chunks": len(chunks),
+        "status": "ready",
+    }
 
 
 @app.post("/ask", response_model=AnswerResponse)
 def ask_question(payload: QuestionRequest):
     if rag_chain is None:
-        return {"answer": "RAG system not initialized"}
+        raise HTTPException(
+            status_code=400,
+            detail="RAG system not initialized. Call /ingest first."
+        )
 
     result = rag_chain.invoke(payload.question)
 
